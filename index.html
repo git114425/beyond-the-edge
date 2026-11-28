@@ -48,7 +48,7 @@ figure img { width:100%; max-height:44vh; object-fit:contain; display:block; bac
 figcaption { color:var(--muted); font-size:.83rem; line-height:1.47; margin-top:.65rem; }
 .description p:last-child { margin-bottom:0; }
 .card > a { display:inline-block; margin-top:1rem; }
-.closing { min-height:120svh; }
+.closing { min-height:145svh; }
 footer { padding:2.5rem clamp(1rem,5vw,4rem); color:var(--muted); border-top:1px solid #304044; font-size:.85rem; }
 @media(max-width:760px) {
   main { display:block; }
@@ -186,7 +186,7 @@ const globe = document.getElementById('globe');
 const loadState = document.getElementById('load-state');
 const chapterLinks = [...document.querySelectorAll('nav a')].slice(1);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const earthAltitude = 33000000;
+const earthAltitude = 20000000;
 const finalView = { lon: 109, lat: 33, altitude: earthAltitude, heading: -14 };
 const views = [...stops, finalView];
 const clamp = value => Math.max(0, Math.min(value, 1));
@@ -196,13 +196,13 @@ const ease = value => {
 };
 const mix = (a, b, t) => a + (b - a) * t;
 
-function flyBetween(from, to, t, closing = false) {
+function flyBetween(from, to, t, closing = false, overview = earthAltitude) {
   if (t === 0) return from;
   if (t === 1) return to;
   const flight = ease((t - 0.29) / 0.71);
   const climb = ease((t - 0.32) / 0.30);
   const descend = ease((t - 0.73) / 0.27);
-  const up = mix(Math.log(from.altitude), Math.log(earthAltitude), climb);
+  const up = mix(Math.log(from.altitude), Math.log(overview), climb);
   const z = Math.exp(mix(up, Math.log(to.altitude), descend));
   const direction = to.lon < from.lon ? -1 : 1;
   const drift = Math.sin(Math.PI * flight);
@@ -234,6 +234,15 @@ function makePin(number, color) {
   return icon.toDataURL('image/png');
 }
 
+function routePath(from, to) {
+  const span = Math.hypot(to.lon - from.lon, to.lat - from.lat);
+  const intervals = Math.max(1, Math.ceil(span / 0.12));
+  return Array.from({ length: intervals + 1 }, (_, i) => {
+    const t = i / intervals;
+    return [mix(from.lon, to.lon, t), mix(from.lat, to.lat, t), 32];
+  });
+}
+
 function loadError() {
   loadState.hidden = false;
   loadState.textContent = 'The live globe needs an internet connection and WebGL. The artwork and labels are available below.';
@@ -252,15 +261,17 @@ function init() {
       const markers = stops.map(stop => new Graphic({
         geometry: { type: 'point', longitude: stop.lon, latitude: stop.lat },
         symbol: { type: 'point-3d', symbolLayers: [{
-          type: 'icon', resource: { href: makePin(stop.stop, stop.color) }, size: 17,
+          type: 'icon', resource: { href: makePin(stop.stop, stop.color) }, size: 15,
         }] },
         visible: false,
       }));
       const segments = stops.map((stop, index) => {
         const from = stops[(index + 9) % 10];
         return new Graphic({
-          geometry: { type: 'polyline', paths: [[[from.lon, from.lat], [stop.lon, stop.lat]]] },
-          symbol: { type: 'simple-line', color: stop.color, width: 2.5 },
+          geometry: { type: 'polyline', hasZ: true, paths: [routePath(from, stop)] },
+          symbol: { type: 'line-3d', symbolLayers: [{
+            type: 'line', material: { color: stop.color }, size: 2.25,
+          }] },
           visible: false,
         });
       });
@@ -289,17 +300,19 @@ function attachScroll(view, markers, segments) {
   let anchors = [];
   let frame = 0;
   let displayed = -1;
+  let overview = earthAltitude;
 
   function render() {
     frame = 0;
     const y = window.scrollY;
     const index = Math.max(0, anchors.findLastIndex(anchor => anchor <= y));
-    const next = views[index + 1];
+    const next = index === 9 ? { ...finalView, altitude: overview } : views[index + 1];
+    const current = index === 10 ? { ...finalView, altitude: overview } : views[index];
     const t = next ? clamp((y - anchors[index]) / (anchors[index + 1] - anchors[index])) : 0;
     const selected = next && t >= 0.92 ? index + 1 : index;
     const camera = !reducedMotion.matches && next
-      ? flyBetween(views[index], next, t, index === 9)
-      : views[selected];
+      ? flyBetween(current, next, t, index === 9, overview)
+      : selected === index ? current : next;
     view.camera = {
       position: [camera.lon, camera.lat, camera.altitude],
       heading: (camera.heading + 360) % 360,
@@ -325,6 +338,14 @@ function attachScroll(view, markers, segments) {
   function measure() {
     const mobile = matchMedia('(max-width:760px)').matches;
     const focus = innerHeight * (mobile ? 0.52 : 0.22);
+    const { width, height } = globe.getBoundingClientRect();
+    const shortSide = Math.min(width, height);
+    if (shortSide > 0) {
+      const shortAxisTangent = Math.tan(55 * Math.PI / 360)
+        * shortSide / Math.hypot(width, height);
+      const edgeAngle = Math.atan(shortAxisTangent * 0.82);
+      overview = Math.max(earthAltitude, 6371000 * (1 / Math.sin(edgeAngle) - 1));
+    }
     anchors = steps.map(step => step.querySelector('h3, h2').getBoundingClientRect().top + scrollY - focus);
     schedule();
   }
