@@ -33,6 +33,22 @@ aside { grid-area:1/2; position:sticky; top:var(--nav); height:calc(100svh - var
   background:radial-gradient(ellipse at center,#132630,#06090f 76%);
 }
 #load-state { position:absolute; inset:auto 1rem 4rem; width:fit-content; max-width:calc(100% - 2rem); padding:.65rem 1rem; background:#0b171aec; pointer-events:none; }
+#pin-pulse { position:absolute; width:20px; height:20px; margin:-10px; color:var(--pin-color); pointer-events:none; }
+#pin-pulse::before {
+  content:""; position:absolute; inset:0; border:2px solid currentColor;
+  border-radius:50%; box-shadow:0 0 9px currentColor;
+  animation:pin-pulse 1.6s ease-out infinite;
+}
+@keyframes pin-pulse {
+  from { transform:scale(1); opacity:.95; }
+  to { transform:scale(2.35); opacity:0; }
+}
+@media(prefers-reduced-motion:reduce) {
+  #pin-pulse::before { animation:none; transform:scale(1.2); }
+}
+.embedded header { min-height:48svh; }
+.embedded header div { padding:2rem 0; }
+.embedded header h1 { font-size:clamp(2.8rem,7vw,5.25rem); }
 .globe-caption { position:absolute; inset:1.8rem 1.9rem auto; display:flex; justify-content:space-between; pointer-events:none; gap:.5rem; }
 .globe-caption span { padding:.4rem .75rem; background:#0c171aee; border:1px solid #516069; border-radius:2rem; font-size:.78rem; }
 .narrative { grid-area:1/1; border-right:1px solid #304044; }
@@ -73,6 +89,7 @@ footer { padding:2.5rem clamp(1rem,5vw,4rem); color:var(--muted); border-top:1px
 <main id="loop">
 <aside aria-label="Live globe and route">
 <div id="globe" aria-label="Live 3D globe"></div>
+<div id="pin-pulse" aria-hidden="true" hidden></div>
 <p id="load-state" role="status">Loading the live globe…</p>
 <div class="globe-caption"><span id="globe-place">Space · China</span><span id="chapter-route">1 / 10</span></div>
 </aside>
@@ -184,6 +201,7 @@ footer { padding:2.5rem clamp(1rem,5vw,4rem); color:var(--muted); border-top:1px
 const steps = [...document.querySelectorAll('.stop')];
 const globe = document.getElementById('globe');
 const loadState = document.getElementById('load-state');
+const pulse = document.getElementById('pin-pulse');
 const chapterLinks = [...document.querySelectorAll('nav a')].slice(1);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const earthAltitude = 20000000;
@@ -263,7 +281,6 @@ function init() {
         symbol: { type: 'point-3d', symbolLayers: [{
           type: 'icon', resource: { href: makePin(stop.stop, stop.color) }, size: 15,
         }] },
-        visible: false,
       }));
       const segments = stops.map((stop, index) => {
         const from = stops[(index + 9) % 10];
@@ -272,7 +289,6 @@ function init() {
           symbol: { type: 'line-3d', symbolLayers: [{
             type: 'line', material: { color: stop.color }, size: 2.25,
           }] },
-          visible: false,
         });
       });
       layer.addMany([...segments, ...markers]);
@@ -289,18 +305,28 @@ function init() {
 
       view.when().then(() => {
         loadState.hidden = true;
-        attachScroll(view, markers, segments);
+        attachScroll(view, markers);
       }).catch(loadError);
     },
     loadError,
   );
 }
 
-function attachScroll(view, markers, segments) {
+function attachScroll(view, markers) {
   let anchors = [];
   let frame = 0;
   let displayed = -1;
   let overview = earthAltitude;
+
+  function placePulse() {
+    const marker = markers[displayed];
+    const point = marker && view.toScreen(marker.geometry);
+    const within = point && point.x >= 14 && point.y >= 14
+      && point.x < view.width - 14 && point.y < view.height - 14;
+    pulse.hidden = !within;
+    if (!within) return;
+    pulse.style.transform = `translate(${globe.offsetLeft + point.x}px, ${globe.offsetTop + point.y}px)`;
+  }
 
   function render() {
     frame = 0;
@@ -318,11 +344,12 @@ function attachScroll(view, markers, segments) {
       heading: (camera.heading + 360) % 360,
       tilt: 0,
     };
-    if (displayed === selected) return;
+    const changed = displayed !== selected;
     displayed = selected;
-    markers.forEach((marker, i) => { marker.visible = i <= selected; });
-    segments.forEach((segment, i) => { segment.visible = i ? i <= selected : selected === 10; });
     const stop = stops[selected];
+    if (stop) pulse.style.setProperty('--pin-color', stop.color);
+    placePulse();
+    if (!changed) return;
     document.getElementById('globe-place').textContent = stop ? `${stop.chapter} · ${stop.origin}` : 'The complete route';
     document.getElementById('chapter-route').textContent = `${Math.min(selected + 1, 10)} / 10`;
     chapterLinks.forEach(link => {
@@ -355,8 +382,41 @@ function attachScroll(view, markers, segments) {
   addEventListener('resize', measure, { passive: true });
   addEventListener('scroll', schedule, { passive: true });
   reducedMotion.addEventListener('change', schedule);
+  view.watch('camera', placePulse);
   measure();
 }
 
-addEventListener('DOMContentLoaded', init);
+function installReturnLoop() {
+  let previousY = scrollY;
+  let timer;
+  const atBottom = () => {
+    const root = document.scrollingElement;
+    return root.scrollHeight > innerHeight + 30 && root.scrollHeight - innerHeight - scrollY <= 3;
+  };
+  addEventListener('scroll', () => {
+    const y = scrollY;
+    if (!atBottom()) {
+      clearTimeout(timer);
+      timer = undefined;
+    } else if (y > previousY && timer === undefined) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!atBottom()) return;
+        const coverUrl = new URL(location.href);
+        coverUrl.hash = 'cover';
+        history.replaceState(null, '', coverUrl);
+        scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+      }, 600);
+    }
+    previousY = y;
+  }, { passive: true });
+}
+
+addEventListener('DOMContentLoaded', () => {
+  if (new URLSearchParams(location.search).get('embed') === '1') {
+    document.body.classList.add('embedded');
+  }
+  installReturnLoop();
+  init();
+});
 </script></body></html>
