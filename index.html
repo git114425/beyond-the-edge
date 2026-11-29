@@ -217,9 +217,10 @@ const mix = (a, b, t) => a + (b - a) * t;
 function flyBetween(from, to, t, closing = false, overview = earthAltitude) {
   if (t === 0) return from;
   if (t === 1) return to;
-  const flight = ease((t - 0.29) / 0.71);
+  // Finish rotating before the camera reaches neighborhood scale.
+  const flight = ease((t - 0.29) / 0.55);
   const climb = ease((t - 0.32) / 0.30);
-  const descend = ease((t - 0.73) / 0.27);
+  const descend = ease((t - 0.73) / 0.22);
   const up = mix(Math.log(from.altitude), Math.log(overview), climb);
   const z = Math.exp(mix(up, Math.log(to.altitude), descend));
   const direction = to.lon < from.lon ? -1 : 1;
@@ -335,7 +336,7 @@ function attachScroll(view, markers) {
     const next = index === 9 ? { ...finalView, altitude: overview } : views[index + 1];
     const current = index === 10 ? { ...finalView, altitude: overview } : views[index];
     const t = next ? clamp((y - anchors[index]) / (anchors[index + 1] - anchors[index])) : 0;
-    const selected = next && t >= 0.92 ? index + 1 : index;
+    const selected = next && t >= 0.88 ? index + 1 : index;
     const camera = !reducedMotion.matches && next
       ? flyBetween(current, next, t, index === 9, overview)
       : selected === index ? current : next;
@@ -350,7 +351,8 @@ function attachScroll(view, markers) {
     if (stop) pulse.style.setProperty('--pin-color', stop.color);
     placePulse();
     if (!changed) return;
-    document.getElementById('globe-place').textContent = stop ? `${stop.chapter} · ${stop.origin}` : 'The complete route';
+    const place = stop?.origin === 'Tokyo, Japan' ? 'Shinjuku, Tokyo, Japan' : stop?.origin;
+    document.getElementById('globe-place').textContent = stop ? `${stop.chapter} · ${place}` : 'The complete route';
     document.getElementById('chapter-route').textContent = `${Math.min(selected + 1, 10)} / 10`;
     chapterLinks.forEach(link => {
       if (link.textContent === stop?.chapter) link.setAttribute('aria-current', 'true');
